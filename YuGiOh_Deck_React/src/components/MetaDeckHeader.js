@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Badge, Button } from 'react-bootstrap';
+import { isFromYuGiOhMeta } from '@/utils/metaDeckHelpers';
 
 const SLICES = [
     { key: 'monsters', label: 'MONSTERS', color: '#eab308', text: 'text-warning' },
@@ -50,6 +51,12 @@ export default function MetaDeckHeader({ deck, cardCounts, onExportYDK, onOpenIn
                 <Badge bg="dark" className="mdp-badge border border-secondary">PLACEMENT: {deck.placement || 'Unknown'}</Badge>
                 <Badge bg="info" className="mdp-badge text-dark">FORMAT: {deck.format}</Badge>
             </div>
+
+            {isFromYuGiOhMeta(deck) && (
+                <p className="mdp-credit">
+                    Decklist from <a href="https://www.yugiohmeta.com/top-decks/" target="_blank" rel="noopener noreferrer">Yu-Gi-Oh! Meta</a>
+                </p>
+            )}
 
             <div className="mdp-composition">
                 <h2 className="mdp-composition__title">MAIN DECK COMPOSITION</h2>

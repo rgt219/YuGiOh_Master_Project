@@ -76,20 +76,22 @@ export const normalizeDeck = (raw, { keepCards = true } = {}) => {
 };
 
 /**
- * Newest first. Numeric IDs compare as numbers; other IDs (for example Mongo ObjectIds, whose first
- * characters are a timestamp) compare as text. The old code turned every ObjectId into NaN, which
- * silently broke the sort. Ties fall back to the last-updated date.
+ * Decks saved since Dec 29, 2026 come from Yu-Gi-Oh! Meta and have 24-character IDs.
+ * Older ones came from YGOPRODeck and have short numbers.
+ */
+export const isFromYuGiOhMeta = (deck) => /^[0-9a-f]{24}$/i.test(deck.id);
+
+/**
+ * Newest first. Yu-Gi-Oh! Meta decks are all newer than the YGOPRODeck ones, so they come first, sorted by date.
+ * YGOPRODeck decks sort by ID: a higher number is a newer deck.
  */
 export const sortDecksNewestFirst = (decks) =>
     [...decks].sort((a, b) => {
-        const na = Number(a.id);
-        const nb = Number(b.id);
-        if (Number.isFinite(na) && Number.isFinite(nb)) {
-            if (na !== nb) return nb - na;
-        } else if (a.id !== b.id) {
-            return a.id < b.id ? 1 : -1;
-        }
-        return (b.updatedAt || 0) - (a.updatedAt || 0);
+        const newSource = isFromYuGiOhMeta(a);
+        if (newSource !== isFromYuGiOhMeta(b)) return newSource ? -1 : 1;
+        const byDate = (b.updatedAt || 0) - (a.updatedAt || 0);
+        const byId = newSource ? b.id.localeCompare(a.id) : (Number(b.id) || 0) - (Number(a.id) || 0);
+        return newSource ? byDate || byId : byId || byDate;
     });
 
 export const formatDate = (ms) =>

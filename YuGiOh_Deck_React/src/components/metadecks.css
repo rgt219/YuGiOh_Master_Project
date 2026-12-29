@@ -61,7 +61,10 @@
 .mdc-search__input::placeholder { color: rgba(255, 255, 255, 0.6); }
 .mdc-search__clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 36px; height: 36px; color: #fff; background: transparent; border: 0; cursor: pointer; }
 
-.mdc-status { min-height: 1.5em; margin: 0 0 14px; font-size: 0.95rem; color: rgba(255, 255, 255, 0.8); }
+.mdc-credit { margin: 0 0 14px; font-size: 0.9rem; color: rgba(255, 255, 255, 0.8); }
+.mdc-credit a, .mdp-credit a { color: #6edff6; }
+.mdp-credit { margin: 0 0 16px; font-size: 0.9rem; color: rgba(255, 255, 255, 0.8); }
+.mdc-status { min-height: 1.5em; margin: 0 0 4px; font-size: 0.95rem; color: rgba(255, 255, 255, 0.8); }
 
 .mdc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 20px; }
 
