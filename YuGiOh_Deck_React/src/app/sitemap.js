@@ -1,3 +1,6 @@
+const CARD_TIME_LIMIT_MS = 40_000;
+const SETS_AT_ONCE = 8;
+
 export default async function sitemap() {
   const baseUrl = 'https://erregeteygo.com';
 
@@ -27,52 +30,58 @@ export default async function sitemap() {
   let dynamicRoutes = [];
 
   // 2. FETCH DYNAMIC ROUTES (Sets AND Cards)
+  // Next.js fails the whole build if this file takes more than 60 seconds, so stop asking for cards well before that.
+  const outOfTime = AbortSignal.timeout(CARD_TIME_LIMIT_MS);
+
   try {
     const MARKET_API = process.env.NEXT_PUBLIC_MARKET_API_URL;
-    
+
     // Fetch all sets
-    const setsResponse = await fetch(`${MARKET_API}/api/market/sets?page=1&limit=500`);
-    
+    const setsResponse = await fetch(`${MARKET_API}/api/market/sets?page=1&limit=500`, { signal: outOfTime });
+
     if (setsResponse.ok) {
       const sets = await setsResponse.json();
-      
-      // We use a standard for...of loop here instead of Promise.all() to prevent 
-      // spamming your Azure Container API with 100+ simultaneous database requests during build time.
-      for (const set of sets) {
-        const formattedSetName = encodeURIComponent(set.setName); 
-        
-        // Add the Set Route
-        dynamicRoutes.push({
-          url: `${baseUrl}/market-listings/${formattedSetName}`,
-          lastModified: new Date(),
-          changeFrequency: 'daily',
-          priority: 0.8,
-        });
 
-        try {
-          // Fetch the cards for this specific set
-          // ⚠️ NOTE: Ensure this URL matches your actual C# controller route for GetLatestCardsBySetAsync
-          const cardsResponse = await fetch(`${MARKET_API}/api/market/sets/${formattedSetName}/cards`);
-          
-          if (cardsResponse.ok) {
-            const cards = await cardsResponse.json();
-            
-            for (const card of cards) {
-              const formattedCardName = encodeURIComponent(card.cardName);
-              
-              // Add the individual Card Route
-              dynamicRoutes.push({
-                url: `${baseUrl}/market-listings/${formattedSetName}/${formattedCardName}`,
-                lastModified: new Date(),
-                changeFrequency: 'weekly',
-                priority: 0.6, // Slightly lower priority than the set page itself
-              });
+      // One list per set: the set's own page first, then its cards. Every set is listed even if time runs out before its cards load.
+      const routesBySet = sets.map((set) => [{
+        url: `${baseUrl}/market-listings/${encodeURIComponent(set.setName)}`,
+        lastModified: new Date(),
+        changeFrequency: 'daily',
+        priority: 0.8,
+      }]);
+
+      // A few sets at a time: fast enough to finish, without sending hundreds of database requests at once.
+      let next = 0;
+      let loaded = 0;
+      const loadCards = async () => {
+        while (next < sets.length && !outOfTime.aborted) {
+          const index = next++;
+          const formattedSetName = encodeURIComponent(sets[index].setName);
+
+          try {
+            // ⚠️ NOTE: Ensure this URL matches your actual C# controller route for GetLatestCardsBySetAsync
+            const cardsResponse = await fetch(`${MARKET_API}/api/market/sets/${formattedSetName}/cards`, { signal: outOfTime });
+
+            if (cardsResponse.ok) {
+              for (const card of await cardsResponse.json()) {
+                routesBySet[index].push({
+                  url: `${baseUrl}/market-listings/${formattedSetName}/${encodeURIComponent(card.cardName)}`,
+                  lastModified: new Date(),
+                  changeFrequency: 'weekly',
+                  priority: 0.6, // Slightly lower priority than the set page itself
+                });
+              }
             }
+            loaded++;
+          } catch (cardErr) {
+            if (!outOfTime.aborted) console.warn(`Could not fetch cards for set ${sets[index].setName}:`, cardErr);
           }
-        } catch (cardErr) {
-          console.warn(`Could not fetch cards for set ${set.setName}:`, cardErr);
         }
-      }
+      };
+      await Promise.all(Array.from({ length: SETS_AT_ONCE }, loadCards));
+
+      if (loaded < sets.length) console.warn(`Sitemap: loaded cards for ${loaded} of ${sets.length} sets. The rest are listed without their cards.`);
+      dynamicRoutes = routesBySet.flat();
     }
   } catch (error) {
     console.error("Failed to generate dynamic sitemap routes:", error);

@@ -84,7 +84,8 @@ namespace YuGiOhDeckApi
             builder.Services.AddHostedService<NewsBackgroundService>();
             builder.Services.AddHostedService<KafkaToSignalRBridge>();
             builder.Services.AddHostedService<PriceDropConsumer>();
-            builder.Services.AddHostedService<MetaDeckBackgroundService>();
+            // Paused Dec 28, 2026: YGOPRODeck answers our server with 403. Turn back on only after they agree to it.
+            //builder.Services.AddHostedService<MetaDeckBackgroundService>();
             builder.Services.AddHostedService<MasterDuelBackgroundService>();
 
             string blobConnectionString = builder.Configuration["BlobStorage:ConnectionString"]
