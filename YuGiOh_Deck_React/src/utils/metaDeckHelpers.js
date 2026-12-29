@@ -31,6 +31,23 @@ const toCardId = (entry) => {
     return anyId !== undefined ? anyId : 'unknown';
 };
 
+/**
+ * Splits "Top 4 at Kingsford WCQ Regional" into { finish: 'Top 4', place: 4, event: 'Kingsford WCQ Regional' }.
+ * Decks without a real result ("Tournament Meta Deck at Official Tournament") give an empty finish and event, and place null.
+ */
+export const parsePlacement = (text = '') => {
+    const [, first, rest] = String(text).match(/^(.*?)(?:\s+at\s+(.*))?$/s) || [];
+    const label = (first || '').trim();
+    const event = (rest || '').trim();
+    const top = label.match(/^top\s*(\d+)$/i);
+    let finish = '';
+    let place = null;
+    if (/^(winner|1st( place)?)$/i.test(label)) { finish = '1st place'; place = 1; }
+    else if (/^(runner[- ]?up|2nd( place)?)$/i.test(label)) { finish = '2nd place'; place = 2; }
+    else if (top) { place = Number(top[1]); finish = `Top ${place}`; }
+    return { finish, place, event: /^official tournament$/i.test(event) ? '' : event };
+};
+
 /** The three cards fanned out on a deck tile (falls back to card backs). Kept from the old file. */
 export const getFannedCards = (main = [], extra = [], side = []) => {
     const combined = [...main, ...extra, ...side].filter(Boolean);
@@ -64,6 +81,7 @@ export const normalizeDeck = (raw, { keepCards = true } = {}) => {
         format: pick(raw, 'format', 'Format') || 'TCG',
         pilot,
         placement,
+        ...parsePlacement(placement),
         updatedAt: Number.isFinite(updatedAt) ? updatedAt : null,
         counts: { main: main.length, extra: extra.length, side: side.length },
         fanned: getFannedCards(main, extra, side),
@@ -93,6 +111,16 @@ export const sortDecksNewestFirst = (decks) =>
         const byId = newSource ? b.id.localeCompare(a.id) : (Number(b.id) || 0) - (Number(a.id) || 0);
         return newSource ? byDate || byId : byId || byDate;
     });
+
+/** The most played archetypes in a list of decks: [{ name, count, percent }], biggest first. */
+export const countArchetypes = (decks, limit = 6) => {
+    const counts = new Map();
+    decks.forEach(({ archetype }) => counts.set(archetype, (counts.get(archetype) || 0) + 1));
+    return [...counts]
+        .map(([name, count]) => ({ name, count, percent: Math.round((count / decks.length) * 100) }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+        .slice(0, limit);
+};
 
 export const formatDate = (ms) =>
     ms ? new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'RECENTLY';

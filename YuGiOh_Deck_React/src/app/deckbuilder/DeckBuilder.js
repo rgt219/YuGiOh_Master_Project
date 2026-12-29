@@ -71,8 +71,6 @@ export default function DeckBuilder() {
                 onImport={() => builder.fileInputRef.current?.click()}
                 onExport={builder.handleExportYDK}
                 onClear={builder.handleClearDeck}
-                cardSize={cardSize}
-                onCardSize={setCardSize}
             />
 
             <Container fluid className="db-workbench">
@@ -101,7 +99,10 @@ export default function DeckBuilder() {
                             extraDeck={extraDeck}
                             sideDeck={sideDeck}
                             pinnedCard={pinnedCard}
+                            onAddCard={handleAddCard}
                             onDeleteCard={handleDeleteCard}
+                            cardSize={cardSize}
+                            onCardSize={setCardSize}
                             onPreviewCard={handlePreviewCard}
                             onPinCard={handlePinCard}
                         />
