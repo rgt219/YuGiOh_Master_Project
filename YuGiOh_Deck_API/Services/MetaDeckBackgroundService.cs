@@ -15,8 +15,8 @@ namespace YuGiOhDeckApi.BackgroundServices
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<MetaDeckBackgroundService> _logger;
 
-        // Run every 12 hours (adjust interval as needed)
-        private readonly TimeSpan _period = TimeSpan.FromHours(12);
+        // Once a day is enough: Yu-Gi-Oh! Meta adds decks daily, and we don't want to bother their server.
+        private readonly TimeSpan _period = TimeSpan.FromHours(24);
 
         public MetaDeckBackgroundService(IServiceProvider serviceProvider, ILogger<MetaDeckBackgroundService> logger)
         {
@@ -51,7 +51,7 @@ namespace YuGiOhDeckApi.BackgroundServices
                         var scraperService = scope.ServiceProvider.GetRequiredService<IMetaDeckScraperService>();
                         var mongoDbService = scope.ServiceProvider.GetRequiredService<IMongoDbService>();
 
-                        // 1. Run the multi-format scraper (TCG, OCG, Master Duel, Genesys)
+                        // 1. Run the multi-format scraper (TCG, OCG, Genesys)
                         var scrapedDecks = await scraperService.ScrapeMetaDecksAsync();
 
                         if (scrapedDecks != null && scrapedDecks.Count > 0)

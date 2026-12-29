@@ -4,206 +4,380 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"erregeteygo/worker/models"
 )
 
+// Tournament decks come from Yu-Gi-Oh! Meta (yugiohmeta.com). The website credits and links to them.
+//
+// This is a guest on someone else's server, so it stays light on purpose:
+//   - it says who it is, instead of pretending to be a browser
+//   - it only asks for recent decks, with a pause between requests (about 10 requests per run)
+//   - it runs at most once every 12 hours, however often the Deck API restarts and asks
+//   - if they refuse (401, 403 or 429), it leaves them alone for a day. Do not work around a refusal.
+const (
+	deckUserAgent     = "ErreGeTeYGO/1.0 (+https://erregeteygo.com)"
+	decksPerPage      = 200
+	cardsPerPage      = 5000 // the most their API returns at once
+	maxPages          = 20   // safety stop, far above what a normal run needs
+	recentWindow      = 21 * 24 * time.Hour
+	reuseResultFor    = 12 * time.Hour
+	waitAfterRefusal  = 24 * time.Hour
+	smallestMainDeck  = 40
+	maxNamesPerLookup = 50
+)
+
+// Older decks came from YGOPRODeck, up to this moment. Starting here avoids showing the same deck twice.
+var firstDeckDate = time.Date(2026, 12, 15, 7, 0, 0, 0, time.UTC)
+
+// deckSource holds what the tests need to replace.
+type deckSource struct {
+	client      *http.Client
+	metaURL     string
+	cardInfoURL string
+	pause       time.Duration
+	now         func() time.Time
+
+	mu           sync.Mutex
+	lastDecks    []models.MetaDeck
+	lastRun      time.Time
+	refusedUntil time.Time
+}
+
+var metaDeckSource = &deckSource{
+	client:      &http.Client{Timeout: 30 * time.Second},
+	metaURL:     "https://www.yugiohmeta.com/api/v1",
+	cardInfoURL: "https://db.ygoprodeck.com/api/v7/cardinfo.php",
+	pause:       2 * time.Second,
+	now:         time.Now,
+}
+
+// refusedError means the site answered, but does not want this request.
+type refusedError struct{ status int }
+
+func (e refusedError) Error() string {
+	return fmt.Sprintf("Yu-Gi-Oh! Meta refused the request (HTTP %d)", e.status)
+}
+
+type ygmCard struct {
+	Amount int `json:"amount"`
+	Card   struct {
+		ID   string `json:"_id"`
+		Name string `json:"name"`
+	} `json:"card"`
+}
+
+// ygmPlayer is a plain name for most decks, but an account ({"username": "..."}) for players who have one.
+type ygmPlayer string
+
+func (p *ygmPlayer) UnmarshalJSON(data []byte) error {
+	var name string
+	if json.Unmarshal(data, &name) == nil {
+		*p = ygmPlayer(name)
+		return nil
+	}
+	var account struct {
+		Username string `json:"username"`
+	}
+	if err := json.Unmarshal(data, &account); err != nil {
+		return err
+	}
+	*p = ygmPlayer(account.Username)
+	return nil
+}
+
+type ygmDeck struct {
+	ID       string    `json:"_id"`
+	Author   ygmPlayer `json:"author"`
+	Uploaded time.Time `json:"uploaded"`
+	DeckType struct {
+		Name string `json:"name"`
+	} `json:"deckType"`
+	Event struct {
+		Name   string `json:"name"`
+		Format string `json:"format"`
+	} `json:"event"`
+	Placement  float64   `json:"tournamentPlacement"`
+	Incomplete bool      `json:"incomplete"`
+	Main       []ygmCard `json:"main"`
+	Extra      []ygmCard `json:"extra"`
+	Side       []ygmCard `json:"side"`
+}
+
+// ScrapeMetaDecks returns recent TCG, OCG and Genesys tournament decks. targetURL is not used.
 func ScrapeMetaDecks(ctx context.Context, targetURL string) ([]models.MetaDeck, error) {
-	// Simple HTTP client (no cookie jars or complex sessions needed anymore)
-	client := &http.Client{Timeout: 20 * time.Second}
-	var allMetaDecks []models.MetaDeck
-	maxPages := 40
+	return metaDeckSource.recentDecks(ctx)
+}
 
-	// All 4 formats explicitly routed through the high-speed JSON API
-	apiFormats := map[string]string{
-		"TCG":         "tournament meta decks",
-		"OCG":         "tournament meta decks ocg",
-		"MASTER DUEL": "master duel decks",
-		"GENESYS":     "tournament meta decks (genesys)",
+func (s *deckSource) recentDecks(ctx context.Context) ([]models.MetaDeck, error) {
+	s.mu.Lock() // a second caller waits for the first one's result
+	defer s.mu.Unlock()
+
+	now := s.now()
+	if now.Before(s.refusedUntil) {
+		return nil, fmt.Errorf("Yu-Gi-Oh! Meta refused an earlier request; not asking again before %s", s.refusedUntil.UTC().Format(time.RFC3339))
+	}
+	if !s.lastRun.IsZero() && now.Sub(s.lastRun) < reuseResultFor {
+		fmt.Printf("[Meta decks] Reusing the %d decks from %s\n", len(s.lastDecks), s.lastRun.UTC().Format(time.RFC3339))
+		return s.lastDecks, nil
 	}
 
-	for formatKey, formatParam := range apiFormats {
-		fmt.Printf("\n[Go API Scraper] Starting format '%s'\n", formatKey)
-
-		seenIDs := make(map[string]bool)
-		pageDecksCollected := 0
-
-		for page := 1; page <= maxPages; page++ {
-			offset := (page - 1) * 21
-			encodedFormat := strings.ReplaceAll(url.QueryEscape(formatParam), "+", "%20")
-			apiURL := fmt.Sprintf("https://ygoprodeck.com/api/decks/getDecks.php?limit=21&offset=%d&format=%s&tournament", offset, encodedFormat)
-
-			fmt.Printf("[Go API Scraper] Fetching page %d for '%s' from %s\n", page, formatKey, apiURL)
-
-			req, err := http.NewRequestWithContext(ctx, "GET", apiURL, nil)
-			if err != nil {
-				break
-			}
-
-			// Standard headers to bypass basic server rejection
-			req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-			req.Header.Set("Accept", "application/json, text/javascript, */*; q=0.01")
-			req.Header.Set("X-Requested-With", "XMLHttpRequest")
-
-			resp, err := client.Do(req)
-			if err != nil || resp.StatusCode != http.StatusOK {
-				if resp != nil {
-					resp.Body.Close()
-				}
-				break
-			}
-
-			bodyBytes, err := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if err != nil {
-				break
-			}
-
-			// Flexible JSON parsing
-			var rawItems []map[string]interface{}
-			err = json.Unmarshal(bodyBytes, &rawItems)
-
-			// If wrapped inside an object (e.g., {"data": [...]}), unwrap it
-			if err != nil {
-				var wrapper map[string]interface{}
-				if errObj := json.Unmarshal(bodyBytes, &wrapper); errObj == nil {
-					for _, key := range []string{"data", "decks", "results", "items"} {
-						if val, ok := wrapper[key]; ok {
-							if arr, isArr := val.([]interface{}); isArr {
-								for _, v := range arr {
-									if mapVal, isMap := v.(map[string]interface{}); isMap {
-										rawItems = append(rawItems, mapVal)
-									}
-								}
-								break
-							}
-						}
-					}
-				}
-			}
-
-			if len(rawItems) == 0 {
-				fmt.Printf("[Go API Scraper] Reached end of archive for '%s' at page %d.\n", formatKey, page)
-				break
-			}
-
-			pageDecksFound := 0
-			for _, item := range rawItems {
-				// 1. EXTRACT EXACT ID (deckNum)
-				deckNumVal, ok := item["deckNum"]
-				if !ok || deckNumVal == nil {
-					continue
-				}
-				idStr := fmt.Sprintf("%v", deckNumVal)
-
-				if idStr == "" || idStr == "0" || seenIDs[idStr] {
-					continue
-				}
-				seenIDs[idStr] = true
-
-				// 2. EXTRACT DECK NAME (deck_name)
-				archetype := fmt.Sprintf("%v", item["deck_name"])
-				if strings.TrimSpace(archetype) == "" || archetype == "<nil>" {
-					archetype = fmt.Sprintf("%s Meta Deck", formatKey)
-				}
-
-				// 3. EXTRACT PILOT (tournamentPlayerName fallback to username)
-				pilot := fmt.Sprintf("%v", item["tournamentPlayerName"])
-				if pilot == "" || pilot == "<nil>" {
-					pilot = fmt.Sprintf("%v", item["username"])
-				}
-				if pilot == "" || pilot == "<nil>" {
-					pilot = "Unknown Pilot"
-				}
-
-				// 4. EXTRACT PLACEMENT, TOURNAMENT NAME, & YEAR
-				placement := fmt.Sprintf("%v", item["tournamentPlacement"])
-				if placement == "" || placement == "<nil>" {
-					placement = "Tournament Meta Deck"
-				}
-
-				tournamentName := fmt.Sprintf("%v", item["tournamentName"])
-				if tournamentName == "" || tournamentName == "<nil>" {
-					tournamentName = fmt.Sprintf("%v", item["tournament"])
-				}
-				if tournamentName == "" || tournamentName == "<nil>" {
-					tournamentName = "Official Tournament"
-				}
-
-				// Extract year from available date fields with fallback to current year
-				year := ""
-				for _, dateKey := range []string{"tournamentDate", "date", "created_at"} {
-					if dateVal, exists := item[dateKey]; exists && dateVal != nil {
-						dateStr := fmt.Sprintf("%v", dateVal)
-						if len(dateStr) >= 4 {
-							year = dateStr[:4]
-							break
-						}
-					}
-				}
-				if year == "" {
-					year = fmt.Sprintf("%d", time.Now().Year())
-				}
-
-				// Format as: placement + " at " + tournamentName + " " + year
-				formattedPlacement := fmt.Sprintf("%s at %s", placement, tournamentName)
-
-				// 5. PARSE EMBEDDED CARD LISTS DIRECTLY FROM API JSON
-				parseDeckArray := func(key string) []string {
-					var cards []string
-					if val, exists := item[key]; exists && val != nil {
-						_ = json.Unmarshal([]byte(fmt.Sprintf("%v", val)), &cards)
-					}
-					return cards
-				}
-
-				mainDeck := parseDeckArray("main_deck")
-				extraDeck := parseDeckArray("extra_deck")
-				sideDeck := parseDeckArray("side_deck")
-
-				// Ensure newer decks get more recent timestamps to preserve frontend sorting
-				adjustedTime := time.Now().Add(-time.Duration(len(allMetaDecks)) * time.Second)
-
-				// 6. BUILD THE MODEL
-				metaDeck := models.MetaDeck{
-					ID:                       idStr,
-					Archetype:                archetype,
-					Format:                   formatKey,
-					Tier:                     "Tier 1",
-					RepresentationPercentage: 15.0,
-					Pilot:                    pilot,
-					Placement:                formattedPlacement,
-					LastUpdated:              adjustedTime,
-					SampleDeck: models.DeckList{
-						Title:     archetype,
-						UserID:    "",
-						MainDeck:  mainDeck,
-						ExtraDeck: extraDeck,
-						SideDeck:  sideDeck,
-					},
-				}
-
-				allMetaDecks = append(allMetaDecks, metaDeck)
-				pageDecksFound++
-				pageDecksCollected++
-			}
-
-			fmt.Printf("[Go API Scraper] Page %d for '%s' yielded %d new distinct decks.\n", page, formatKey, pageDecksFound)
-			if pageDecksFound == 0 {
-				break
-			}
-
-			// Polite delay between pages
-			time.Sleep(300 * time.Millisecond)
+	decks, err := s.download(ctx, now)
+	if err != nil {
+		if refused, ok := err.(refusedError); ok {
+			s.refusedUntil = now.Add(waitAfterRefusal)
+			fmt.Printf("[Meta decks] %v. Leaving them alone until %s\n", refused, s.refusedUntil.UTC().Format(time.RFC3339))
 		}
+		return nil, err
+	}
+	s.lastDecks, s.lastRun = decks, now
+	return decks, nil
+}
 
-		fmt.Printf("[Go API Scraper] Completed format '%s'. Total valid decks extracted: %d\n", formatKey, pageDecksCollected)
+func (s *deckSource) download(ctx context.Context, now time.Time) ([]models.MetaDeck, error) {
+	since := now.Add(-recentWindow)
+	if since.Before(firstDeckDate) {
+		since = firstDeckDate
 	}
 
-	return allMetaDecks, nil
+	found, err := s.fetchDecks(ctx, since)
+	if err != nil {
+		return nil, err
+	}
+	if len(found) == 0 {
+		return []models.MetaDeck{}, nil
+	}
+
+	cardIDs, err := s.fetchCardIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.addMissingCardIDs(ctx, found, cardIDs)
+
+	decks := make([]models.MetaDeck, 0, len(found))
+	for _, deck := range found {
+		if metaDeck, ok := toMetaDeck(deck, cardIDs); ok {
+			decks = append(decks, metaDeck)
+		}
+	}
+	fmt.Printf("[Meta decks] %d decks uploaded since %s, %d usable\n", len(found), since.Format("2006-01-02"), len(decks))
+	return decks, nil
+}
+
+func (s *deckSource) fetchDecks(ctx context.Context, since time.Time) ([]ygmDeck, error) {
+	var decks []ygmDeck
+	for page := 0; page < maxPages; page++ {
+		query := url.Values{}
+		query.Set("uploaded[$gte]", since.UTC().Format(time.RFC3339))
+		query.Set("sort[_id]", "1")
+		query.Set("limit", fmt.Sprint(decksPerPage))
+		query.Set("skip", fmt.Sprint(page*decksPerPage))
+
+		var batch []json.RawMessage
+		if err := s.getMeta(ctx, "/top-decks", query, &batch); err != nil {
+			return nil, err
+		}
+		for _, raw := range batch {
+			var deck ygmDeck
+			// One odd deck should not lose all the others.
+			if err := json.Unmarshal(raw, &deck); err != nil {
+				fmt.Printf("[Meta decks] Skipped a deck that could not be read: %v\n", err)
+				continue
+			}
+			decks = append(decks, deck)
+		}
+		if len(batch) < decksPerPage {
+			return decks, nil
+		}
+	}
+	return decks, nil
+}
+
+// fetchCardIDs maps Yu-Gi-Oh! Meta's own card id to the card's passcode, which is the ID this site uses.
+func (s *deckSource) fetchCardIDs(ctx context.Context) (map[string]string, error) {
+	ids := make(map[string]string)
+	for page := 0; page < maxPages; page++ {
+		query := url.Values{}
+		query.Set("fields[konamiID]", "1")
+		query.Set("sort[_id]", "1")
+		query.Set("limit", fmt.Sprint(cardsPerPage))
+		query.Set("skip", fmt.Sprint(page*cardsPerPage))
+
+		var batch []struct {
+			ID       string     `json:"_id"`
+			KonamiID flexString `json:"konamiID"`
+		}
+		if err := s.getMeta(ctx, "/cards", query, &batch); err != nil {
+			return nil, err
+		}
+		for _, card := range batch {
+			// Theirs can start with a zero ("04575541"); this site's never do.
+			if id := strings.TrimLeft(string(card.KonamiID), "0"); id != "" {
+				ids[card.ID] = id
+			}
+		}
+		if len(batch) < cardsPerPage {
+			break
+		}
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("Yu-Gi-Oh! Meta sent no card IDs")
+	}
+	return ids, nil
+}
+
+// addMissingCardIDs looks up brand-new cards by name in YGOPRODeck's public card API. If that fails, the decks
+// are still used: a card without an ID is shown as a card back.
+func (s *deckSource) addMissingCardIDs(ctx context.Context, decks []ygmDeck, cardIDs map[string]string) {
+	missing := make(map[string]string) // name -> Yu-Gi-Oh! Meta id
+	for _, deck := range decks {
+		for _, section := range [][]ygmCard{deck.Main, deck.Extra, deck.Side} {
+			for _, entry := range section {
+				if cardIDs[entry.Card.ID] == "" && entry.Card.Name != "" {
+					missing[entry.Card.Name] = entry.Card.ID
+				}
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	names := make([]string, 0, len(missing))
+	for name := range missing {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if len(names) > maxNamesPerLookup {
+		names = names[:maxNamesPerLookup]
+	}
+
+	var result struct {
+		Data []struct {
+			ID   int    `json:"id"`
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	status, err := s.get(ctx, s.cardInfoURL+"?name="+url.QueryEscape(strings.Join(names, "|")), &result)
+	if err != nil || status != http.StatusOK {
+		fmt.Printf("[Meta decks] Could not look up %d new cards (HTTP %d, %v)\n", len(names), status, err)
+		return
+	}
+	for _, card := range result.Data {
+		if id, ok := missing[card.Name]; ok && card.ID > 0 {
+			cardIDs[id] = fmt.Sprint(card.ID)
+		}
+	}
+}
+
+func (s *deckSource) getMeta(ctx context.Context, path string, query url.Values, into any) error {
+	status, err := s.get(ctx, s.metaURL+path+"?"+query.Encode(), into)
+	switch {
+	case status == http.StatusUnauthorized, status == http.StatusForbidden, status == http.StatusTooManyRequests:
+		return refusedError{status}
+	case err != nil:
+		return fmt.Errorf("Yu-Gi-Oh! Meta %s: %w", path, err)
+	case status != http.StatusOK:
+		return fmt.Errorf("Yu-Gi-Oh! Meta %s answered HTTP %d", path, status)
+	}
+	select { // pause before whatever comes next
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(s.pause):
+		return nil
+	}
+}
+
+// get reads JSON into `into` when the answer is 200, and returns the HTTP status.
+func (s *deckSource) get(ctx context.Context, address string, into any) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("User-Agent", deckUserAgent)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return resp.StatusCode, nil
+	}
+	return resp.StatusCode, json.NewDecoder(resp.Body).Decode(into)
+}
+
+// toMetaDeck turns one of their decks into this site's MetaDeck. It returns false for decks that cannot be shown.
+func toMetaDeck(deck ygmDeck, cardIDs map[string]string) (models.MetaDeck, bool) {
+	formats := map[string]string{"TCG": "TCG", "OCG": "OCG", "GENESYS": "GENESYS"}
+	format, known := formats[strings.ToUpper(strings.TrimSpace(deck.Event.Format))]
+
+	main := expandCards(deck.Main, cardIDs)
+	if deck.ID == "" || !known || deck.Incomplete || len(main) < smallestMainDeck {
+		return models.MetaDeck{}, false
+	}
+
+	archetype := strings.TrimSpace(deck.DeckType.Name)
+	if archetype == "" {
+		archetype = format + " Meta Deck"
+	}
+	pilot := strings.TrimSpace(string(deck.Author))
+	if pilot == "" {
+		pilot = "Unknown Pilot"
+	}
+
+	return models.MetaDeck{
+		ID:                       deck.ID,
+		Archetype:                archetype,
+		Format:                   format,
+		Tier:                     "Tier 1",
+		RepresentationPercentage: 15.0,
+		Pilot:                    pilot,
+		Placement:                placementText(deck.Placement, strings.TrimSpace(deck.Event.Name)),
+		LastUpdated:              deck.Uploaded,
+		SampleDeck: models.DeckList{
+			Title:     archetype,
+			MainDeck:  main,
+			ExtraDeck: expandCards(deck.Extra, cardIDs),
+			SideDeck:  expandCards(deck.Side, cardIDs),
+		},
+	}, true
+}
+
+// expandCards repeats each card's ID once per copy. A card without an ID stays as "", so the deck keeps its size.
+func expandCards(cards []ygmCard, cardIDs map[string]string) []string {
+	ids := []string{}
+	for _, entry := range cards {
+		for copies := 0; copies < entry.Amount; copies++ {
+			ids = append(ids, cardIDs[entry.Card.ID])
+		}
+	}
+	return ids
+}
+
+// placementText writes "1st Place at YCS Santiago 2026". They store a shared 3rd/4th place as 3.5.
+func placementText(placement float64, event string) string {
+	var text string
+	switch {
+	case placement <= 0:
+		text = "Tournament deck"
+	case placement == 1:
+		text = "1st Place"
+	case placement == 2:
+		text = "2nd Place"
+	case placement <= 4:
+		text = "Top 4"
+	default:
+		text = fmt.Sprintf("Top %d", int(placement))
+	}
+	if event == "" {
+		return text
+	}
+	return text + " at " + event
 }

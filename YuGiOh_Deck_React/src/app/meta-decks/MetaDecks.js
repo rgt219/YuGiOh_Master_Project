@@ -76,6 +76,11 @@ export default function MetaDecks({ mdSound }) {
                 </div>
 
                 <p className="mdc-status" role="status" aria-live="polite">{status}</p>
+                <p className="mdc-credit">
+                    {format === 'MASTER DUEL'
+                        ? 'Master Duel decks were last updated on December 15, 2026.'
+                        : <>Decks added since December 15, 2026 are from <a href="https://www.yugiohmeta.com/top-decks/" target="_blank" rel="noopener noreferrer">Yu-Gi-Oh! Meta</a>.</>}
+                </p>
 
                 {loading ? (
                     <div className="mdc-grid" aria-hidden="true">
