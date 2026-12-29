@@ -18,8 +18,8 @@
     src: local('Cascadia Mono'), local('CascadiaMono-Regular'), url('/fonts/CascadiaMono.woff2') format('woff2');
 }
 
+/* No position here: a positioned page covers the rising blue lines (CyberFlickerCanvas in layout.jsx). */
 .home-root {
-    position: relative;
     min-height: 100vh;
     overflow-x: hidden;
     font-family: 'Cascadia Mono', 'Cascadia Code', Consolas, Menlo, 'DejaVu Sans Mono', monospace;
