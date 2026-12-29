@@ -52,6 +52,9 @@
     padding-right: 10px;
 }
 
+/* A solid color behind the gradients. iPhones paint the bars above and below the page with it (white without it). */
+html, body.md-theme-bg { background-color: #090a0f; }
+
 /* Master Duel Global Backdrop */
 .md-theme-bg {
     background: radial-gradient(circle at center, #1b2735 0%, #090a0f 100%);
