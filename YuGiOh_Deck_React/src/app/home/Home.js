@@ -44,16 +44,16 @@ export default function Home() {
 
             <Offcanvas show={drawer === 'activity'} onHide={close} placement="start" className="home-drawer home-drawer--left">
                 <Offcanvas.Header closeButton closeVariant="white">
-                    <Offcanvas.Title className="text-info fw-bold" style={{ letterSpacing: '1px' }}>LIVE ACTIVITY</Offcanvas.Title>
+                    <Offcanvas.Title as="h2" className="h5 text-info fw-bold">LIVE ACTIVITY</Offcanvas.Title>
                 </Offcanvas.Header>
-                <Offcanvas.Body className="p-3"><LiveTicker /></Offcanvas.Body>
+                <Offcanvas.Body><LiveTicker /></Offcanvas.Body>
             </Offcanvas>
 
             <Offcanvas show={drawer === 'trending'} onHide={close} placement="end" className="home-drawer home-drawer--right">
                 <Offcanvas.Header closeButton closeVariant="white">
-                    <Offcanvas.Title className="text-warning fw-bold" style={{ letterSpacing: '1px' }}>TRENDING METAGAME</Offcanvas.Title>
+                    <Offcanvas.Title as="h2" className="h5 text-warning fw-bold">TRENDING CARDS</Offcanvas.Title>
                 </Offcanvas.Header>
-                <Offcanvas.Body className="p-0"><TrendingCards /></Offcanvas.Body>
+                <Offcanvas.Body><TrendingCards /></Offcanvas.Body>
             </Offcanvas>
         </div>
     );

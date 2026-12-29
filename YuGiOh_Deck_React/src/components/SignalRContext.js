@@ -5,6 +5,7 @@ import * as signalR from '@microsoft/signalr';
 
 // ⚡ Updated to Next.js env variable prefix
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'https://api.happybush-e43d89b2.eastus.azurecontainerapps.io';
+const FEED_SIZE = 15;
 const SignalRContext = createContext();
 
 export const SignalRProvider = ({ children }) => {
@@ -16,12 +17,13 @@ export const SignalRProvider = ({ children }) => {
     useEffect(() => {
         let isMounted = true;
 
-        // 🚀 1. Fetch initial 5 most recent items from MongoDB on page load
-        fetch(`${API_BASE_URL}/api/analytics/recent-activity?limit=5`)
+        // 🚀 1. Fetch the most recent items from MongoDB on page load
+        fetch(`${API_BASE_URL}/api/analytics/recent-activity?limit=${FEED_SIZE}`)
             .then(res => res.ok ? res.json() : [])
             .then(data => {
                 if (isMounted && Array.isArray(data) && data.length > 0) {
                     const mappedData = data.map(item => ({
+                        id: item.id,
                         username: item.username || item.userName || "Duelist",
                         action: item.action || "published",
                         title: item.title || "New Deck",
@@ -54,6 +56,7 @@ export const SignalRProvider = ({ children }) => {
                     console.log("Global Realtime Event Received:", activity);
 
                     const newActivity = {
+                        id: activity.id,
                         username: activity.username || activity.userName || "Duelist",
                         action: activity.action || "published",
                         title: activity.title || "New Deck",
@@ -61,7 +64,7 @@ export const SignalRProvider = ({ children }) => {
                         extraDeck: activity.extraDeck || []
                     };
 
-                    setActivities(prev => [newActivity, ...prev].slice(0, 5));
+                    setActivities(prev => [newActivity, ...prev].slice(0, FEED_SIZE));
                     setLatestActivity(newActivity);
                     setShowToast(true);
                 });
