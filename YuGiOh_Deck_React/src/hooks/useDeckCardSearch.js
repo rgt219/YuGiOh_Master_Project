@@ -1,6 +1,8 @@
 import { useState, useMemo, useEffect, useCallback, useDeferredValue } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchYgoCards } from '@/lib/cardData';
+import { suggestCards } from '@/lib/deckSuggestions';
+import { API_URLS } from '@/config';
 
 export const PAGE_SIZE = 48;
 
@@ -57,7 +59,7 @@ const matchesFilters = (card, f) => {
 };
 
 /** Owns the card database, the search box, the filters and paging for the deck builder's search panel. */
-export function useDeckCardSearch() {
+export function useDeckCardSearch(deckCards) {
     const cardsQuery = useQuery({
         queryKey: ['ygoCards'],
         queryFn: fetchYgoCards,
@@ -73,6 +75,17 @@ export function useDeckCardSearch() {
             return data.map((a) => a.archetype_name).sort();
         },
         staleTime: 1000 * 60 * 60,
+    });
+
+    const popularQuery = useQuery({
+        queryKey: ['popularCards'],
+        queryFn: async () => {
+            const res = await fetch(`${API_URLS.ANALYTICS}/trending?format=TCG&limit=40`);
+            if (!res.ok) throw new Error('popular cards');
+            return (await res.json()).map((entry) => String(entry.cardId));
+        },
+        staleTime: 1000 * 60 * 60,
+        retry: 1,
     });
 
     const [searchQuery, setSearchQuery] = useState('');
@@ -118,6 +131,12 @@ export function useDeckCardSearch() {
         });
     }, [cardsQuery.data, deferredQuery, filters, activeFilterCount]);
 
+    // Before anything is typed, the panel offers cards instead of staying empty.
+    const suggestions = useMemo(
+        () => (hasActiveFilters ? null : suggestCards({ allCards: cardsQuery.data, deckCards, popularIds: popularQuery.data })),
+        [hasActiveFilters, cardsQuery.data, deckCards, popularQuery.data]
+    );
+
     // New search or filters: go back to the first page.
     useEffect(() => { setVisibleCount(PAGE_SIZE); }, [deferredQuery, filters]);
 
@@ -135,5 +154,6 @@ export function useDeckCardSearch() {
         totalMatches: matches.length,
         hasMore: matches.length > visibleCount,
         loadMore,
+        suggestions,
     };
 }

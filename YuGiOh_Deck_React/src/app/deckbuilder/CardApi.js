@@ -46,11 +46,12 @@ function ResultCard({ card, copies, onAdd, onPreview, onPin }) {
 
 /** The search panel: search box, type buttons, filters and results. */
 export default function CardApi({ cardList = [], onAddCard, onPreviewCard, onPinCard }) {
-    const search = useDeckCardSearch();
+    const search = useDeckCardSearch(cardList);
     const [showFilters, setShowFilters] = React.useState(false);
     const copyMap = useMemo(() => buildCopyMap(cardList), [cardList]);
 
-    const { filters, activeFilterCount } = search;
+    const { filters, activeFilterCount, suggestions } = search;
+    const shown = suggestions ? suggestions.cards : search.results;
 
     return (
         <>
@@ -106,9 +107,9 @@ export default function CardApi({ cardList = [], onAddCard, onPreviewCard, onPin
             <div className="db-pane__body">
                 <p className="db-status" role="status" aria-live="polite">
                     {search.isLoading && 'Loading the card database…'}
-                    {!search.isLoading && !search.isError && !search.hasActiveFilters && 'Type a name or pick a filter to find cards.'}
+                    {!search.isLoading && !search.isError && suggestions && (shown.length ? suggestions.title : 'Type a name or pick a filter to find cards.')}
                     {!search.isLoading && search.hasActiveFilters && search.totalMatches === 0 && 'No cards match your search.'}
-                    {search.totalMatches > 0 && `Showing ${search.results.length} of ${search.totalMatches} cards.`}
+                    {search.totalMatches > 0 && `Showing ${search.results.length} of ${search.totalMatches} cards. Click one to add it.`}
                 </p>
 
                 {search.isLoading && <div className="text-center py-4"><Spinner animation="border" variant="info" role="presentation" /></div>}
@@ -120,9 +121,9 @@ export default function CardApi({ cardList = [], onAddCard, onPreviewCard, onPin
                     </div>
                 )}
 
-                {search.results.length > 0 && (
-                    <ul className="db-cards db-cards--search" aria-label="Search results">
-                        {search.results.map((card) => (
+                {shown.length > 0 && (
+                    <ul className="db-cards db-cards--search" aria-label={suggestions ? suggestions.title : 'Search results'}>
+                        {shown.map((card) => (
                             <ResultCard
                                 key={card.id}
                                 card={card}

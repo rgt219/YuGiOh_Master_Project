@@ -1,26 +1,40 @@
 import React, { useMemo } from 'react';
 import { Badge } from 'react-bootstrap';
 import {
-    LIMITS, getCardId, getCardName, getCardCategory, sortDeckCards,
+    LIMITS, buildCopyMap, getCardId, getCardName, getCardCategory, sortDeckCards,
     summarizeMain, summarizeGenesys, validateDeck,
 } from '@/lib/deckRules';
 import { getCardImage, getFallbackImage } from '@/lib/cardData';
 
 const CATEGORY_LABELS = { monster: 'Monsters', spell: 'Spells', trap: 'Traps' };
 
+const SIZES = [['sm', 'S'], ['md', 'M'], ['lg', 'L']];
+
+/** Copies of the same card become one stack: [{ id, card, copies: [card, card] }]. Expects a sorted list, and keeps its order. */
+const stackDeckCards = (cards) => {
+    const stacks = new Map();
+    cards.forEach((card) => {
+        const id = getCardId(card);
+        if (stacks.has(id)) stacks.get(id).copies.push(card);
+        else stacks.set(id, { id, card, copies: [card] });
+    });
+    return [...stacks.values()];
+};
+
 /**
- * One card in the deck. The picture pins the card in the dock, the − button removes it.
- * Delete/Backspace also removes it, and the old right-click shortcut still works.
+ * One card in the deck, with a "×3" when there are more copies. The picture pins the card in the dock,
+ * and the buttons add or remove one copy. Delete/Backspace also removes one, and so does a right click.
  */
-function DeckCard({ card, section, isPinned, onPreview, onPin, onRemove }) {
+function DeckCard({ stack, section, total, isPinned, onPreview, onPin, onAdd, onRemove }) {
+    const { id, card, copies } = stack;
     const name = getCardName(card);
 
     const remove = (event) => {
-        // After removing, move keyboard focus to a neighbouring card instead of losing it.
+        // When the last copy goes, move keyboard focus to a neighbouring card instead of losing it.
         const item = event.currentTarget.closest('li');
-        const neighbour = item?.nextElementSibling || item?.previousElementSibling;
-        onRemove(getCardId(card), card.instanceId);
-        requestAnimationFrame(() => neighbour?.querySelector('button')?.focus());
+        const neighbour = copies.length === 1 && (item?.nextElementSibling || item?.previousElementSibling);
+        onRemove(id, copies[copies.length - 1].instanceId);
+        if (neighbour) requestAnimationFrame(() => neighbour.querySelector('button')?.focus());
     };
 
     return (
@@ -29,7 +43,8 @@ function DeckCard({ card, section, isPinned, onPreview, onPin, onRemove }) {
                 type="button"
                 className={`db-card__btn ${isPinned ? 'is-pinned' : ''}`}
                 aria-pressed={isPinned}
-                aria-label={`${name}. Press Enter to pin its details. Press Delete to remove it from the ${section} deck.`}
+                aria-label={`${name}, ${copies.length} in the ${section} deck. Press Enter to pin its details. Press Delete to remove one.`}
+                title={name}
                 onClick={() => onPin(card)}
                 onMouseEnter={() => onPreview(card)}
                 onFocus={() => onPreview(card)}
@@ -43,12 +58,35 @@ function DeckCard({ card, section, isPinned, onPreview, onPin, onRemove }) {
                     onError={(e) => { e.target.onerror = null; e.target.src = getFallbackImage(card); }}
                 />
             </button>
-            <button type="button" className="db-card__remove" aria-label={`Remove ${name} from the ${section} deck`} onClick={remove}>−</button>
+            {copies.length > 1 && <span className="db-card__copies" aria-hidden="true">×{copies.length}</span>}
+            <button type="button" className="db-card__remove" aria-label={`Remove one ${name} from the ${section} deck`} onClick={remove}>−</button>
+            {total < LIMITS.copies && (
+                <button type="button" className="db-card__more" aria-label={`Add another ${name} to the ${section} deck`} onClick={() => onAdd(card, section === 'side')}>+</button>
+            )}
         </li>
     );
 }
 
-function DeckSection({ id, title, subtitle, cards, section, emptyText, pinnedId, onPreview, onPin, onRemove }) {
+/** "12 more to reach 40", with a bar that has a mark at 40. */
+function DeckProgress({ main, extra, side }) {
+    const missing = LIMITS.mainMin - main;
+    const legal = missing <= 0 && main <= LIMITS.mainMax;
+    const message = main === 0 ? `Add at least ${LIMITS.mainMin} cards`
+        : missing > 0 ? `${missing} more to reach ${LIMITS.mainMin}`
+            : legal ? 'Legal deck size' : `${main - LIMITS.mainMax} too many`;
+
+    return (
+        <div className="db-progress">
+            <p className="db-progress__text" role="status">
+                <strong>{main}</strong> main <span className={legal ? 'is-legal' : ''}>{legal && '✓ '}{message}</span>
+            </p>
+            <div className={`db-progress__bar ${legal ? 'is-legal' : ''}`} style={{ '--fill': Math.min(1, main / LIMITS.mainMax), '--mark': LIMITS.mainMin / LIMITS.mainMax }} aria-hidden="true"><i /></div>
+            <p className="db-progress__rest"><b className="is-extra">{extra}/{LIMITS.extraMax}</b> extra <b className="is-side">{side}/{LIMITS.sideMax}</b> side</p>
+        </div>
+    );
+}
+
+function DeckSection({ id, title, subtitle, cards, section, emptyText, copyMap, pinnedId, onPreview, onPin, onAdd, onRemove }) {
     const groups = useMemo(() => {
         if (section !== 'main') return [{ key: 'all', label: null, cards }];
         return ['monster', 'spell', 'trap']
@@ -70,14 +108,16 @@ function DeckSection({ id, title, subtitle, cards, section, emptyText, pinnedId,
                     <div key={group.key}>
                         {group.label && <h4 className="db-group-title">{group.label} ({group.cards.length})</h4>}
                         <ul className="db-cards" aria-label={`${title} cards${group.label ? `: ${group.label}` : ''}`}>
-                            {group.cards.map((card, index) => (
+                            {stackDeckCards(group.cards).map((stack) => (
                                 <DeckCard
-                                    key={card.instanceId ?? `${getCardId(card)}-${index}`}
-                                    card={card}
+                                    key={stack.id}
+                                    stack={stack}
                                     section={section}
-                                    isPinned={pinnedId !== '' && pinnedId === getCardId(card)}
+                                    total={copyMap.get(stack.id) || 0}
+                                    isPinned={pinnedId !== '' && pinnedId === stack.id}
                                     onPreview={onPreview}
                                     onPin={onPin}
+                                    onAdd={onAdd}
                                     onRemove={onRemove}
                                 />
                             ))}
@@ -89,18 +129,23 @@ function DeckSection({ id, title, subtitle, cards, section, emptyText, pinnedId,
     );
 }
 
-/** The deck panel: rules status, then the main, extra and side decks. */
-export default function CustomDeck({ mainDeck = [], extraDeck = [], sideDeck = [], pinnedCard, onDeleteCard, onPreviewCard, onPinCard }) {
+/** The deck panel: how close the deck is to 40 cards, then the main, extra and side decks. */
+export default function CustomDeck({ mainDeck = [], extraDeck = [], sideDeck = [], pinnedCard, onAddCard, onDeleteCard, onPreviewCard, onPinCard, cardSize, onCardSize }) {
     const sortedMain = useMemo(() => sortDeckCards(mainDeck), [mainDeck]);
     const sortedExtra = useMemo(() => sortDeckCards(extraDeck), [extraDeck]);
     const sortedSide = useMemo(() => sortDeckCards(sideDeck), [sideDeck]);
 
     const totals = useMemo(() => summarizeMain(mainDeck), [mainDeck]);
     const genesys = useMemo(() => summarizeGenesys([...mainDeck, ...extraDeck, ...sideDeck]), [mainDeck, extraDeck, sideDeck]);
-    const { issues } = useMemo(() => validateDeck({ main: mainDeck, extra: extraDeck, side: sideDeck }), [mainDeck, extraDeck, sideDeck]);
+    const copyMap = useMemo(() => buildCopyMap(mainDeck, extraDeck, sideDeck), [mainDeck, extraDeck, sideDeck]);
+    // "Too few cards" is already what the progress bar says, so only real problems are listed.
+    const issues = useMemo(
+        () => validateDeck({ main: mainDeck, extra: extraDeck, side: sideDeck }).issues.filter((issue) => issue.level === 'error'),
+        [mainDeck, extraDeck, sideDeck]
+    );
 
     const pinnedId = pinnedCard ? getCardId(pinnedCard) : '';
-    const shared = { pinnedId, onPreview: onPreviewCard, onPin: onPinCard, onRemove: onDeleteCard };
+    const shared = { copyMap, pinnedId, onPreview: onPreviewCard, onPin: onPinCard, onAdd: onAddCard, onRemove: onDeleteCard };
 
     const genesysTone = genesys.hasIllegalCards || genesys.points >= 100 ? 'danger'
         : genesys.points >= 75 ? 'warning' : genesys.points >= 50 ? 'success' : 'info';
@@ -110,21 +155,22 @@ export default function CustomDeck({ mainDeck = [], extraDeck = [], sideDeck = [
             <div className="db-pane__head">
                 <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
                     <h2 id="db-deck-title" className="db-pane__title terminal-font">Your deck</h2>
-                    <div className="d-flex flex-wrap gap-2">
+                    <div className="d-flex flex-wrap align-items-center gap-2">
                         <Badge bg="dark" className={`border border-${genesysTone} text-${genesysTone} terminal-font`}>
                             Genesys: {genesys.points} pts
                         </Badge>
                         {genesys.hasIllegalCards && (
                             <Badge bg="danger" className="terminal-font">Link or Pendulum cards are not allowed in Genesys</Badge>
                         )}
+                        <div className="db-size" role="group" aria-label="Card size">
+                            {SIZES.map(([value, label]) => (
+                                <button key={value} type="button" aria-pressed={cardSize === value} onClick={() => onCardSize(value)}>{label}</button>
+                            ))}
+                        </div>
                     </div>
                 </div>
 
-                <ul className="db-counts terminal-font" aria-label="Deck size">
-                    <li>Main <strong>{mainDeck.length}</strong>/{LIMITS.mainMax}</li>
-                    <li>Extra <strong>{extraDeck.length}</strong>/{LIMITS.extraMax}</li>
-                    <li>Side <strong>{sideDeck.length}</strong>/{LIMITS.sideMax}</li>
-                </ul>
+                <DeckProgress main={mainDeck.length} extra={extraDeck.length} side={sideDeck.length} />
 
                 <div role="status" aria-live="polite">
                     {issues.length > 0 && (
@@ -142,13 +188,13 @@ export default function CustomDeck({ mainDeck = [], extraDeck = [], sideDeck = [
             <div className="db-pane__body">
                 <DeckSection id="db-main" section="main" title="Main deck"
                     subtitle={`${totals.monster} monsters · ${totals.spell} spells · ${totals.trap} traps`}
-                    cards={sortedMain} emptyText="No cards yet. Search on the left and click a card to add it." {...shared} />
+                    cards={sortedMain} emptyText="Click any card on the left to add it here." {...shared} />
                 <DeckSection id="db-extra" section="extra" title="Extra deck"
                     subtitle={`${extraDeck.length}/${LIMITS.extraMax}`}
                     cards={sortedExtra} emptyText="Fusion, Synchro, Xyz and Link monsters go here automatically." {...shared} />
                 <DeckSection id="db-side" section="side" title="Side deck"
                     subtitle={`${sideDeck.length}/${LIMITS.sideMax}`}
-                    cards={sortedSide} emptyText="Shift+click a search result, or use “+ Side” in the card bar, to add cards here." {...shared} />
+                    cards={sortedSide} emptyText="Hold Shift and click a card on the left to add it here." {...shared} />
             </div>
         </>
     );

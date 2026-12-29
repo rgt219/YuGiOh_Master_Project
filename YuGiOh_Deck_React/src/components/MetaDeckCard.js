@@ -1,8 +1,7 @@
-import React, { memo, useMemo, useRef, useState } from 'react';
+import React, { memo, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { IMAGE_BASE } from '@/lib/cardData';
 import { formatDate } from '@/utils/metaDeckHelpers';
-import { useOverflow } from '@/hooks/useOverflow';
 
 const CARD_BACK = 'https://images.ygoprodeck.com/images/cards/back_high.jpg';
 
@@ -29,40 +28,16 @@ function FanCard({ id, position }) {
     );
 }
 
-/** Text that shows "..." when too long, and slides sideways on hover to reveal the rest. */
-function MarqueeText({ text, className = '' }) {
-    const ref = useRef(null);
-    const overflow = useOverflow(ref, text);
-    return (
-        <span
-            ref={ref}
-            className={`mdc-marquee ${overflow > 1 ? 'is-overflowing' : ''} ${className}`}
-            style={{ '--mdc-shift': `-${overflow}px` }}
-            title={overflow > 1 ? text : undefined}
-        >
-            <span className="mdc-marquee__inner">{text}</span>
-        </span>
-    );
-}
-
 /**
- * One deck tile on the archive page. The whole tile is a single link (the title's "stretched link"),
- * so it is clickable anywhere and has exactly one keyboard stop.
+ * One deck tile: the cards on the left, what it is on the right. The whole tile is a single link
+ * (the title's "stretched link"), so it is clickable anywhere and has exactly one keyboard stop.
  */
 function MetaDeckCard({ deck, mdSound }) {
     const [left, center, right] = deck.fanned;
+    const { main, extra, side } = deck.counts;
 
     return (
         <article className="mdc-deck" onMouseEnter={() => mdSound?.playHover?.()}>
-            <header className="mdc-deck__head">
-                <h3 className="mdc-deck__title" title={deck.archetype}>
-                    <Link href={`/meta-decks/${deck.id}`} className="stretched-link" onClick={() => mdSound?.playClick?.()}>
-                        {deck.archetype}
-                    </Link>
-                </h3>
-                <MarqueeText className="mdc-deck__placement" text={deck.placement || 'Tournament placement'} />
-            </header>
-
             <div className="mdc-fan" aria-hidden="true">
                 <span className="mdc-fan__glow" />
                 <FanCard id={left} position="left" />
@@ -71,19 +46,20 @@ function MetaDeckCard({ deck, mdSound }) {
             </div>
 
             <div className="mdc-deck__body">
-                {deck.pilot && <MarqueeText className="mdc-deck__pilot" text={`PILOT: ${deck.pilot}`} />}
-
-                <p className="mdc-deck__counts" aria-label={`${deck.counts.main} main, ${deck.counts.extra} extra, ${deck.counts.side} side cards`}>
-                    <span className="is-main">{deck.counts.main} MAIN</span>
-                    <span className="is-extra">{deck.counts.extra} EXTRA</span>
-                    <span className="is-side">{deck.counts.side} SIDE</span>
+                {deck.finish && <span className={`mdc-deck__finish ${deck.place === 1 ? 'is-winner' : ''}`}>{deck.finish}</span>}
+                <h3 className="mdc-deck__title">
+                    <Link href={`/meta-decks/${deck.id}`} className="stretched-link" onClick={() => mdSound?.playClick?.()}>
+                        {deck.archetype}
+                    </Link>
+                </h3>
+                {deck.event && <p className="mdc-deck__event">{deck.event}</p>}
+                {deck.pilot && <p className="mdc-deck__pilot">by {deck.pilot}</p>}
+                <p className="mdc-deck__foot" aria-label={`${main} main, ${extra} extra, ${side} side cards. Added ${formatDate(deck.updatedAt)}.`}>
+                    <span className="is-main">{main}</span>
+                    <span className="is-extra">{extra}</span>
+                    <span className="is-side">{side}</span>
+                    <time>{formatDate(deck.updatedAt)}</time>
                 </p>
-
-                <div className="mdc-deck__foot">
-                    <span className="mdc-deck__updated">UPDATED {formatDate(deck.updatedAt)}</span>
-                    {/* Looks like a button, but the title link above is the real (single) link. */}
-                    <span className="mdc-deck__cta" aria-hidden="true">VIEW DECK PROFILE →</span>
-                </div>
             </div>
         </article>
     );

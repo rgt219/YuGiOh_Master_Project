@@ -18,7 +18,7 @@
     font-family: 'Cascadia Mono', 'Cascadia Code', Consolas, Menlo, 'DejaVu Sans Mono', monospace !important;
 }
 
-/* Card size (toolbar S / M / L). */
+/* Card size (S / M / L). */
 .db-size-sm { --db-card-min: 88px; }
 .db-size-md { --db-card-min: 112px; }
 .db-size-lg { --db-card-min: 148px; }
@@ -182,7 +182,9 @@
 .db-card__btn img { display: block; width: 100%; aspect-ratio: 421 / 614; object-fit: cover; border-radius: 3px; }
 
 .db-card__count,
+.db-card__copies,
 .db-card__remove,
+.db-card__more,
 .db-card__info {
     position: absolute;
     font-size: 0.85rem;
@@ -192,8 +194,10 @@
 }
 .db-card__count { top: 3px; left: 3px; padding: 3px 5px; background: #198754; border-radius: 3px; pointer-events: none; }
 .db-card__count.is-maxed { background: #dc3545; }
+.db-card__copies { right: 4px; bottom: 4px; padding: 4px 7px; font-size: 0.95rem; color: #000; background: var(--db-cyan); border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7); pointer-events: none; }
 
 .db-card__remove,
+.db-card__more,
 .db-card__info {
     display: grid;
     place-items: center;
@@ -206,20 +210,36 @@
     cursor: pointer;
 }
 .db-card__remove { top: 3px; right: 3px; background: #b02a37; font-size: 1rem; }
+.db-card__more { top: 3px; left: 3px; background: #146c43; font-size: 1rem; }
 .db-card__info { right: 3px; bottom: 3px; background: #0b5e75; font-size: 0.9rem; }
 .db-card:hover .db-card__remove,
+.db-card:hover .db-card__more,
 .db-card:hover .db-card__info,
 .db-card:focus-within .db-card__remove,
+.db-card:focus-within .db-card__more,
 .db-card:focus-within .db-card__info { opacity: 1; }
 
 /* Touch screens have no hover, so the small buttons are always visible and a little larger. */
 @media (hover: none), (pointer: coarse) {
-    .db-card__remove, .db-card__info { opacity: 1; width: 36px; height: 36px; }
+    .db-card__remove, .db-card__more, .db-card__info { opacity: 1; width: 36px; height: 36px; }
 }
 
 /* ---------- Deck sections ---------- */
-.db-counts { display: flex; flex-wrap: wrap; justify-content: flex-start; text-align: left; gap: 4px 18px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 1rem; }
-.db-counts strong { color: #fff; }
+.db-section__head { position: sticky; top: -10px; z-index: 2; padding: 6px 0; background: #080c14; }
+.db-page ul, .db-page li { margin: 0; padding: 0; list-style: none; }
+.db-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 16px; margin-top: 10px; }
+.db-progress p { margin: 0; }
+.db-progress__text strong { font-size: 1.4rem; color: #fff; }
+.db-progress__text span { margin-left: 10px; color: var(--db-focus); }
+.db-progress__text span.is-legal { color: #4cd48a; font-weight: 700; }
+.db-progress__rest { font-size: 0.95rem; color: rgba(255, 255, 255, 0.75); }
+.db-progress__rest b { margin-left: 10px; }
+.db-progress__rest .is-extra { color: #ffc107; }
+.db-progress__rest .is-side { color: #4cd48a; }
+.db-progress__bar { grid-column: 1 / -1; grid-row: 2; position: relative; height: 10px; background: rgba(255, 255, 255, 0.12); border-radius: 5px; }
+.db-progress__bar i { display: block; width: calc(var(--fill) * 100%); height: 100%; background: linear-gradient(90deg, #0090b8, var(--db-cyan)); border-radius: 5px; transition: width 0.3s ease; }
+.db-progress__bar.is-legal i { background: linear-gradient(90deg, #1fa755, #4cd48a); }
+.db-progress__bar::after { content: ''; position: absolute; left: calc(var(--mark) * 100%); top: -4px; bottom: -4px; width: 2px; background: var(--db-focus); }
 
 .db-issues { margin: 8px 0 0; padding: 0; list-style: none; font-size: 0.95rem; }
 .db-issues__item--error { color: #ff8a93; }
@@ -283,7 +303,9 @@
     .db-dock__actions { flex: 1 0 100%; max-width: none; justify-content: flex-start; }
     .db-dock__copies { text-align: left; }
     .db-dock__actions .btn { min-height: 44px; }
-    .db-dock__effect { -webkit-line-clamp: 2; font-size: 1rem; }
+    .db-dock__effect { display: none; } /* "More" still opens the full text */
+    .db-progress { grid-template-columns: 1fr; }
+    .db-progress__rest b:first-child { margin-left: 0; }
 }
 
 /* ---------- Notices ---------- */

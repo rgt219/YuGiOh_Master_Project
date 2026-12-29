@@ -32,6 +32,9 @@ _ReSharper*/
 *.png
 *.webp
 *.mp4
+# The small hover clips and pictures on the home page do belong in the repo.
+!YuGiOh_Deck_React/public/images/pages/*.webp
+!YuGiOh_Deck_React/public/videos/hover/*.mp4
 *.jpg
 *.ttf
 *.otf

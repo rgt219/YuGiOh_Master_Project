@@ -3,13 +3,13 @@
 import React from 'react';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import { Button, Container } from 'react-bootstrap';
-import { FORMATS, useMetaDecks } from '@/hooks/useMetaDecks';
+import { FINISHES, FORMATS, useMetaDecks } from '@/hooks/useMetaDecks';
 import MetaDeckCard from '@/components/MetaDeckCard';
 import '@/mdstyles.css';
 import '@/components/metadecks.css';
 
 const slug = (name) => name.toLowerCase().replace(/\s+/g, '-');
-const SKELETONS = Array.from({ length: 6 }, (_, i) => i);
+const SKELETONS = Array.from({ length: 9 }, (_, i) => i);
 
 const scrollToTop = () => {
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -23,22 +23,25 @@ const scrollToTop = () => {
 export default function MetaDecks({ mdSound }) {
     const {
         format, setFormat, search, setSearch,
+        finish, setFinish, hasFinishes, popular, recentCount,
         decks, totalCount, matchCount, page, setPage, totalPages,
         loading, error, refetch, prefetchFormat,
     } = useMetaDecks();
 
     const searching = search.trim().length > 0;
+    const narrowed = searching || (hasFinishes && finish !== 'all');
+    const reset = () => { setSearch(''); setFinish('all'); };
 
     let status = '';
     if (loading) status = `Loading ${format} decks...`;
-    else if (!error) status = searching ? `${matchCount} of ${totalCount} ${format} decks match "${search.trim()}"` : `${totalCount} ${format} decks`;
+    else if (!error) status = narrowed ? `${matchCount.toLocaleString('en-US')} of ${totalCount.toLocaleString('en-US')} ${format} decks` : `${totalCount.toLocaleString('en-US')} ${format} decks, newest first`;
 
     return (
         <div className="md-theme-bg min-vh-100 py-5 mt-5 mdc-page">
             <Container>
                 <header className="mdc-hero">
                     <h1 className="mdc-title">TOURNAMENT META ARCHIVE</h1>
-                    <p className="mdc-subtitle">Real-time competitive metagame profiles &amp; decklists</p>
+                    <p className="mdc-subtitle">Pick a format, then see what&apos;s being played and who did well with it.</p>
                 </header>
 
                 <div className="mdc-toolbar">
@@ -75,12 +78,37 @@ export default function MetaDecks({ mdSound }) {
                     </div>
                 </div>
 
-                <p className="mdc-status" role="status" aria-live="polite">{status}</p>
-                <p className="mdc-credit">
-                    {format === 'MASTER DUEL'
-                        ? 'Master Duel decks were last updated on December 28, 2026.'
-                        : <>Decks added since December 29, 2026 are from <a href="https://www.yugiohmeta.com/top-decks/" target="_blank" rel="noopener noreferrer">Yu-Gi-Oh! Meta</a>.</>}
-                </p>
+                {popular[0]?.count > 1 && !loading && !error && (
+                    <section className="mdc-popular" aria-labelledby="mdc-popular-title">
+                        <h2 id="mdc-popular-title">MOST PLAYED <small>in the newest {recentCount} {format} decks</small></h2>
+                        <ul>
+                            {popular.map((deck) => {
+                                const active = search === deck.name;
+                                return (
+                                    <li key={deck.name}>
+                                        <button type="button" aria-pressed={active} style={{ '--share': deck.count / popular[0].count }} onClick={() => setSearch(active ? '' : deck.name)}>
+                                            <span className="mdc-popular__name">{deck.name}</span>
+                                            <span className="mdc-popular__share">{deck.percent}%</span>
+                                            <i aria-hidden="true" />
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </section>
+                )}
+
+                <div className="mdc-bar">
+                    <p className="mdc-status" role="status" aria-live="polite">{status}</p>
+                    {narrowed && <button type="button" className="mdc-reset" onClick={reset}>Show all</button>}
+                    {hasFinishes && (
+                        <div className="mdc-finishes" role="group" aria-label="Tournament finish">
+                            {FINISHES.map((f) => (
+                                <button key={f.key} type="button" aria-pressed={finish === f.key} onClick={() => setFinish(f.key)}>{f.label}</button>
+                            ))}
+                        </div>
+                    )}
+                </div>
 
                 {loading ? (
                     <div className="mdc-grid" aria-hidden="true">
@@ -96,8 +124,8 @@ export default function MetaDecks({ mdSound }) {
                     <div className="mdc-state"><h2>NO DECKS ARCHIVED FOR {format} YET</h2></div>
                 ) : matchCount === 0 ? (
                     <div className="mdc-state">
-                        <h2>NO DECKS MATCHED &quot;{search.trim().toUpperCase()}&quot;</h2>
-                        <Button variant="outline-info" onClick={() => setSearch('')}>CLEAR SEARCH</Button>
+                        <h2>NO DECKS MATCH{searching && <> &quot;{search.trim().toUpperCase()}&quot;</>}</h2>
+                        <Button variant="outline-info" onClick={reset}>SHOW ALL DECKS</Button>
                     </div>
                 ) : (
                     <>
@@ -120,6 +148,11 @@ export default function MetaDecks({ mdSound }) {
                         )}
                     </>
                 )}
+                <p className="mdc-credit">
+                    {format === 'MASTER DUEL'
+                        ? 'Master Duel decks were last updated on December 28, 2026.'
+                        : <>Decks added since December 29, 2026 are from <a href="https://www.yugiohmeta.com/top-decks/" target="_blank" rel="noopener noreferrer">Yu-Gi-Oh! Meta</a>.</>}
+                </p>
             </Container>
         </div>
     );
