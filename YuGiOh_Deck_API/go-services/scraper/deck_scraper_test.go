@@ -97,7 +97,7 @@ func TestReadsEveryPageAndSaysWhoItIs(t *testing.T) {
 	if err != nil || len(decks) != decksPerPage+5 {
 		t.Fatalf("got %d decks, err %v", len(decks), err)
 	}
-	if got := site.requests[0].URL.Query().Get("uploaded[$gte]"); got != "2026-12-15T07:00:00Z" {
+	if got := site.requests[0].URL.Query().Get("uploaded[$gte]"); got != "2026-12-29T04:35:00Z" {
 		t.Errorf("should not ask for decks from before the switch, asked since %q", got)
 	}
 	for _, r := range site.requests {

@@ -76,7 +76,7 @@ export const normalizeDeck = (raw, { keepCards = true } = {}) => {
 };
 
 /**
- * Decks saved since Dec 15, 2026 come from Yu-Gi-Oh! Meta and have 24-character IDs.
+ * Decks saved since Dec 29, 2026 come from Yu-Gi-Oh! Meta and have 24-character IDs.
  * Older ones came from YGOPRODeck and have short numbers.
  */
 export const isFromYuGiOhMeta = (deck) => /^[0-9a-f]{24}$/i.test(deck.id);

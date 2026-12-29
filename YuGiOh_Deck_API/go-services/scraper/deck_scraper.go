@@ -34,7 +34,7 @@ const (
 )
 
 // Older decks came from YGOPRODeck, up to this moment. Starting here avoids showing the same deck twice.
-var firstDeckDate = time.Date(2026, 12, 15, 7, 0, 0, 0, time.UTC)
+var firstDeckDate = time.Date(2026, 12, 29, 4, 35, 0, 0, time.UTC)
 
 // deckSource holds what the tests need to replace.
 type deckSource struct {
