@@ -99,7 +99,7 @@ a.home-deck:hover { transform: translateX(4px); border-color: #00f2ff; backgroun
 .home-group { position: relative; z-index: 1; padding-block: 36px 0; }
 .home-group__title { margin: 0 0 16px; font-size: 1.5rem; font-weight: 700; color: var(--home-cyan); text-shadow: 0 0 15px rgba(0, 210, 255, 0.3); }
 .home-group__pages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 20px; }
-.home-group__pages .md-nav-card { max-width: none !important; }
+.home-group__pages .md-nav-card { max-width: none !important; margin: 0; }
 .home-group__pages .md-card-img-container { aspect-ratio: 16 / 10; overflow: hidden; }
 .home-group__pages p { margin: 10px 0 0; font-size: 0.92rem; line-height: 1.5; color: rgba(255, 255, 255, 0.75); }
 

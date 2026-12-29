@@ -7,7 +7,7 @@ import Footer from '@/components/Footer';
 import LiveTicker from '@/components/LiveTicker';
 import NavVideoCard from '@/components/NavVideoCard';
 import FavoriteCardHero from '@/components/home/FavoriteCardHero';
-import { PAGE_GROUPS, videoUrl } from '@/components/home/homeData';
+import { PAGE_GROUPS } from '@/components/home/homeData';
 import '@/mdstyles.css';
 import '@/components/home/home.css';
 
@@ -32,7 +32,7 @@ export default function Home() {
                     <ul className="home-group__pages">
                         {group.pages.map((page) => (
                             <li key={page.path}>
-                                <NavVideoCard link={{ ...page, video: videoUrl(page.video) }} />
+                                <NavVideoCard link={page} />
                                 <p>{page.text}</p>
                             </li>
                         ))}
